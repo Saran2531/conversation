@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const fs = require('fs');
 const dotenv = require('dotenv');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
@@ -53,7 +54,10 @@ app.use('/api/auth/register', authLimiter);
 // Secure CORS configuration
 app.use(
   cors({
-    origin: '*',
+    origin: function (origin, callback) {
+      // Allow any origin during development or reflect request origin in production
+      callback(null, origin || '*');
+    },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
@@ -65,9 +69,13 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // Static folder for uploaded files with cache control
+const uploadsPath = path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadsPath)) {
+  fs.mkdirSync(uploadsPath, { recursive: true });
+}
 app.use(
   '/uploads',
-  express.static(path.join(__dirname, 'uploads'), {
+  express.static(uploadsPath, {
     maxAge: '1d',
     setHeaders: (res) => {
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
@@ -91,10 +99,22 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// Root welcome
-app.get('/', (req, res) => {
-  res.send('ExploreChat REST API is running securely. Access endpoints at /api/...');
-});
+// Production: Serve Frontend static files if build exists
+const frontendDistPath = path.join(__dirname, '../frontend/dist');
+if (fs.existsSync(frontendDistPath)) {
+  app.use(express.static(frontendDistPath));
+  app.get('*', (req, res, next) => {
+    if (req.url.startsWith('/api') || req.url.startsWith('/uploads')) {
+      return next();
+    }
+    res.sendFile(path.join(frontendDistPath, 'index.html'));
+  });
+} else {
+  // Root welcome in API-only mode
+  app.get('/', (req, res) => {
+    res.send('ExploreChat REST API is running securely. Access endpoints at /api/...');
+  });
+}
 
 // Error handling middleware
 app.use(notFound);
